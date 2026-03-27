@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this workflow, please cite the associated manuscript and this software repository."
+title: "Bulk-RNASeq reproducible analysis workflow"
+type: software
+authors:
+  - family-names: "Zhang"
+    given-names: "Yuan"
+repository-code: "https://github.com/zhangyuan217363/Bulk-RNASeq"
+license: "MIT"

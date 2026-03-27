@@ -1,0 +1,23 @@
+name: rnaseq_pnas
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python=3.10
+  - snakemake-minimal=8.10.2
+  - pandas
+  - fastp
+  - fastqc
+  - multiqc
+  - hisat2
+  - samtools
+  - subread
+  - r-base=4.3
+  - r-optparse
+  - r-readr
+  - r-dplyr
+  - r-tibble
+  - bioconductor-deseq2
+  - bioconductor-clusterprofiler
+  - bioconductor-org.mm.eg.db

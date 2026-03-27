@@ -1,0 +1,153 @@
+import pandas as pd
+
+configfile: "config/config.yaml"
+
+samples_df = pd.read_csv("metadata/samples.tsv", sep="\t")
+contrasts_df = pd.read_csv("metadata/contrasts.tsv", sep="\t")
+
+SAMPLES = samples_df["sample"].tolist()
+CONTRASTS = contrasts_df["contrast"].tolist()
+
+
+rule all:
+    input:
+        "results/qc/multiqc/multiqc_report.html",
+        "results/quantification/gene_counts.tsv",
+        expand("results/differential/{contrast}.deseq2.tsv", contrast=CONTRASTS),
+        expand("results/enrichment/{contrast}/ALL/GO_enrich.tsv", contrast=CONTRASTS),
+        expand("results/enrichment/{contrast}/ALL/KEGG_enrich.tsv", contrast=CONTRASTS),
+
+
+rule fastp:
+    input:
+        r1=lambda wc: samples_df.loc[samples_df["sample"] == wc.sample, "fastq_r1"].iloc[0],
+        r2=lambda wc: samples_df.loc[samples_df["sample"] == wc.sample, "fastq_r2"].iloc[0],
+    output:
+        r1="results/qc/clean/{sample}_R1.clean.fastq.gz",
+        r2="results/qc/clean/{sample}_R2.clean.fastq.gz",
+        html="results/qc/fastp/{sample}.fastp.html",
+        json="results/qc/fastp/{sample}.fastp.json",
+    threads: 4
+    shell:
+        """
+        mkdir -p results/qc/clean results/qc/fastp
+        fastp \
+          -i {input.r1} -I {input.r2} \
+          -o {output.r1} -O {output.r2} \
+          -h {output.html} -j {output.json} \
+          --thread {threads}
+        """
+
+
+rule fastqc:
+    input:
+        r1="results/qc/clean/{sample}_R1.clean.fastq.gz",
+        r2="results/qc/clean/{sample}_R2.clean.fastq.gz",
+    output:
+        r1_html="results/qc/fastqc/{sample}_R1.clean_fastqc.html",
+        r2_html="results/qc/fastqc/{sample}_R2.clean_fastqc.html",
+    threads: 2
+    shell:
+        """
+        mkdir -p results/qc/fastqc
+        fastqc {input.r1} {input.r2} --threads {threads} --outdir results/qc/fastqc
+        """
+
+
+rule multiqc:
+    input:
+        expand("results/qc/fastqc/{sample}_R1.clean_fastqc.html", sample=SAMPLES),
+        expand("results/qc/fastqc/{sample}_R2.clean_fastqc.html", sample=SAMPLES),
+        expand("results/qc/fastp/{sample}.fastp.json", sample=SAMPLES),
+    output:
+        "results/qc/multiqc/multiqc_report.html"
+    shell:
+        """
+        mkdir -p results/qc/multiqc
+        multiqc results/qc -o results/qc/multiqc
+        """
+
+
+rule align_hisat2:
+    input:
+        r1="results/qc/clean/{sample}_R1.clean.fastq.gz",
+        r2="results/qc/clean/{sample}_R2.clean.fastq.gz",
+    output:
+        bam="results/alignment/{sample}.sorted.bam",
+        bai="results/alignment/{sample}.sorted.bam.bai",
+        summary="results/alignment/{sample}.hisat2.summary.txt",
+    threads: 8
+    params:
+        index=lambda wc: config["reference"]["hisat2_index_prefix"],
+    shell:
+        """
+        mkdir -p results/alignment
+        hisat2 -x {params.index} -1 {input.r1} -2 {input.r2} -p {threads} 2> {output.summary} \
+          | samtools view -@ {threads} -bS - \
+          | samtools sort -@ {threads} -o {output.bam}
+        samtools index -@ {threads} {output.bam}
+        """
+
+
+rule featurecounts:
+    input:
+        bams=expand("results/alignment/{sample}.sorted.bam", sample=SAMPLES),
+    output:
+        counts="results/quantification/gene_counts.tsv",
+        raw="results/quantification/featureCounts.raw.txt",
+    threads: 8
+    params:
+        gtf=lambda wc: config["reference"]["gtf"],
+    shell:
+        """
+        mkdir -p results/quantification
+        featureCounts -T {threads} -p -t exon -g gene_id \
+          -a {params.gtf} \
+          -o {output.raw} {input.bams}
+        awk 'BEGIN{{OFS="\\t"}} NR==1 || NR>2 {{print}}' {output.raw} > {output.counts}
+        """
+
+
+rule deseq2:
+    input:
+        counts="results/quantification/gene_counts.tsv",
+        samples="metadata/samples.tsv",
+        contrasts="metadata/contrasts.tsv",
+    output:
+        expand("results/differential/{contrast}.deseq2.tsv", contrast=CONTRASTS),
+    params:
+        padj=lambda wc: config["deseq2"]["padj_cutoff"],
+        log2fc=lambda wc: config["deseq2"]["log2fc_cutoff"],
+    shell:
+        """
+        mkdir -p results/differential
+        Rscript scripts/run_deseq2.R \
+          --counts {input.counts} \
+          --samples {input.samples} \
+          --contrasts {input.contrasts} \
+          --outdir results/differential \
+          --padj {params.padj} \
+          --log2fc {params.log2fc}
+        """
+
+
+rule enrichment:
+    input:
+        deseq="results/differential/{contrast}.deseq2.tsv",
+    output:
+        go="results/enrichment/{contrast}/ALL/GO_enrich.tsv",
+        kegg="results/enrichment/{contrast}/ALL/KEGG_enrich.tsv",
+    params:
+        species=lambda wc: config["species"],
+        pvalue=lambda wc: config["enrichment"]["pvalue_cutoff"],
+        qvalue=lambda wc: config["enrichment"]["qvalue_cutoff"],
+    shell:
+        """
+        mkdir -p results/enrichment/{wildcards.contrast}
+        Rscript scripts/run_enrichment.R \
+          --deseq {input.deseq} \
+          --outdir results/enrichment/{wildcards.contrast} \
+          --species {params.species} \
+          --pvalue {params.pvalue} \
+          --qvalue {params.qvalue}
+        """

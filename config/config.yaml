@@ -1,0 +1,22 @@
+project: "MWY-24-7555-a_mmu_10_Med"
+species: "mmu"
+threads: 16
+
+# Fill these paths before running.
+reference:
+  fasta: "/path/to/reference/genome.fa"
+  gtf: "/path/to/reference/annotation.gtf"
+  hisat2_index_prefix: "/path/to/hisat2/index/genome"
+
+# Raw FASTQ base directory.
+raw_data_dir: "/path/to/raw_fastq"
+
+# Differential analysis thresholds.
+deseq2:
+  padj_cutoff: 0.05
+  log2fc_cutoff: 1.0
+
+# Enrichment options.
+enrichment:
+  pvalue_cutoff: 0.05
+  qvalue_cutoff: 0.2
